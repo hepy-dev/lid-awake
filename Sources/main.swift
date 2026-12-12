@@ -148,18 +148,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 : NSColor(srgbRed: 0.851, green: 0.467, blue: 0.024, alpha: 1.0) // #d97706
             let config = NSImage.SymbolConfiguration(pointSize: 14.0, weight: .semibold)
                 .applying(NSImage.SymbolConfiguration(paletteColors: [amber]))
-            let image = NSImage(systemSymbolName: "sun.max.fill", accessibilityDescription: "已禁止睡眠")?
+            let image = NSImage(systemSymbolName: "sun.max.fill", accessibilityDescription: L10n.statusAwakeA11y)?
                 .withSymbolConfiguration(config)
             image?.isTemplate = false
             button.image = image
-            button.toolTip = "LidAwake · 已禁止睡眠"
+            button.toolTip = L10n.statusAwakeTooltip
         } else {
             let config = NSImage.SymbolConfiguration(pointSize: 13.5, weight: .regular)
-            let image = NSImage(systemSymbolName: "moon.zzz", accessibilityDescription: "正常睡眠")?
+            let image = NSImage(systemSymbolName: "moon.zzz", accessibilityDescription: L10n.statusNormalA11y)?
                 .withSymbolConfiguration(config)
             image?.isTemplate = true
             button.image = image
-            button.toolTip = "LidAwake · 正常睡眠"
+            button.toolTip = L10n.statusNormalTooltip
         }
     }
 }

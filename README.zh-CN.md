@@ -2,7 +2,15 @@
 
 [English](./README.md) | 简体中文
 
+[![Build macOS App](https://github.com/hepy-dev/lid-awake/actions/workflows/build.yml/badge.svg)](https://github.com/hepy-dev/lid-awake/actions/workflows/build.yml)
+![macOS 14+](https://img.shields.io/badge/macOS-14.0%2B-111111)
+![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
+
 轻量、零第三方依赖的原生 macOS 菜单栏工具，用于一键开关合盖防休眠（`pmset -a disablesleep 0/1`），并直观显示个人热点、网络与电量状态。
+
+<p align="center">
+  <img src="./docs/preview-zh.png" alt="LidAwake 浅色与深色主题预览" width="650" />
+</p>
 
 纯原生 `AppKit` + `SwiftUI` + `Network` + `IOKit` + `ServiceManagement` 编写，无 Electron、无 WebView，常驻占用极低。
 
@@ -15,6 +23,14 @@
 - **实时电量显示**：通过 `IOKit` 读取内置电池百分比与外接电源状态。
 - **最小权限免密方案**：应用始终以普通用户运行，仅通过 `/etc/sudoers.d/lid-awake` 精确放行两条 `pmset` 命令，不整包提权、不存密码。
 - **开机自启**：优先使用 `SMAppService`，对本地 ad-hoc 签名包自动回退至 `LaunchAgent`。
+- **中英文界面自适应**：自动跟随 macOS 系统语言切换简体中文 / 英文（亦可通过环境变量 `LID_AWAKE_LANG=en` 或 `zh` 覆盖）。
+
+## 设计取舍
+
+- **纯原生 `AppKit + SwiftUI`，不套 Electron / WebView**：菜单栏常驻小工具不需要打包浏览器内核；直接用 `swiftc` 编译几个 Swift 文件，零第三方依赖且启动与常驻开销极小。
+- **精准两条命令的 `sudoers.d` 白名单，而非整包提权**：主进程始终以普通用户运行；`setup-sudoers.sh` 先用 `visudo -cf` 校验临时文件再写入 `/etc/sudoers.d/lid-awake`，仅免密放行 `/usr/bin/pmset -a disablesleep 0` 与 `1`。
+- **零隐私权限识别个人热点**：新版 macOS 读取 Wi-Fi SSID 需要定位权限；结合 `NWPath.isExpensive` 与 `getifaddrs` 检测 iPhone 个人热点默认网段（`172.20.10.x`），全程不弹权限框。
+- **`SMAppService` 失败自动回退 `LaunchAgent`**：本地源码编译的 ad-hoc 签名包在部分系统下可能被 `SMAppService` 拒绝，自动降级为用户级 `LaunchAgent`，无需付费 Apple 开发者账号也能稳定开机自启。
 
 ## 环境要求
 
@@ -71,9 +87,12 @@ sudo '/Applications/LidAwake.app/Contents/Resources/uninstall-sudoers.sh'
 
 ```text
 .
+├── .github/workflows/
+│   └── build.yml                 # macOS 自动编译与签名校验 CI
 ├── Resources/
 │   └── Info.plist                # 菜单栏常驻应用元信息（LSUIElement）
 ├── Sources/
+│   ├── L10n.swift                # 零依赖中英双语自适应文案
 │   ├── main.swift                # 状态栏图标、弹窗生命周期与外观同步
 │   ├── PopoverView.swift         # SwiftUI 弹窗界面与分段切换控件
 │   ├── SleepController.swift     # pmset 状态轮询/切换与开机自启管理

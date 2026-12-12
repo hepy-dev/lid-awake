@@ -1,0 +1,29 @@
+name: Build macOS App
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-14
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate shell scripts
+        run: bash -n scripts/*.sh
+
+      - name: Build LidAwake.app
+        run: ./scripts/build.sh --no-install
+
+      - name: Verify app bundle & code signature
+        run: |
+          test -x build/LidAwake.app/Contents/MacOS/LidAwake
+          test -f build/LidAwake.app/Contents/Resources/AppIcon.icns
+          test -x build/LidAwake.app/Contents/Resources/setup-sudoers.sh
+          test -x build/LidAwake.app/Contents/Resources/uninstall-sudoers.sh
+          codesign --verify --deep --strict --verbose=2 build/LidAwake.app

@@ -51,11 +51,11 @@ struct PopoverView: View {
     private var headerSection: some View {
         HStack(alignment: .top, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(sleepController.sleepDisabled ? "合盖保持运行" : "合盖正常睡眠")
+                Text(sleepController.sleepDisabled ? L10n.headerAwakeTitle : L10n.headerNormalTitle)
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(Theme.labelPrimary)
 
-                Text(sleepController.sleepDisabled ? "系统休眠已关闭" : "按默认策略休眠")
+                Text(sleepController.sleepDisabled ? L10n.headerAwakeSubtitle : L10n.headerNormalSubtitle)
                     .font(.system(size: 11.5, weight: .regular))
                     .foregroundStyle(Theme.labelSecondary)
             }
@@ -82,7 +82,7 @@ struct PopoverView: View {
     private var segmentedToggle: some View {
         HStack(spacing: 2) {
             segmentButton(
-                title: "正常睡眠",
+                title: L10n.segmentNormal,
                 symbol: "moon.zzz",
                 isActive: !sleepController.sleepDisabled,
                 activeTint: Theme.labelPrimary
@@ -91,7 +91,7 @@ struct PopoverView: View {
             }
 
             segmentButton(
-                title: "禁止睡眠",
+                title: L10n.segmentDisableSleep,
                 symbol: "sun.max.fill",
                 isActive: sleepController.sleepDisabled,
                 activeTint: Theme.amberAccent
@@ -157,18 +157,18 @@ struct PopoverView: View {
     private var networkDisplay: (symbol: String, text: String, tint: Color) {
         switch systemMonitor.networkState {
         case .hotspot:
-            return ("personalhotspot", "个人热点已连接", Theme.success)
+            return ("personalhotspot", L10n.networkHotspot, Theme.success)
         case .wifi:
             if sleepController.sleepDisabled {
-                return ("wifi.exclamationmark", "普通 Wi-Fi · 记得切热点", Theme.warning)
+                return ("wifi.exclamationmark", L10n.networkWifiHotspotHint, Theme.warning)
             }
-            return ("wifi", "普通 Wi-Fi", Theme.labelSecondary)
+            return ("wifi", L10n.networkWifi, Theme.labelSecondary)
         case .ethernet:
-            return ("network", "有线网络", Theme.labelSecondary)
+            return ("network", L10n.networkEthernet, Theme.labelSecondary)
         case .offline:
-            return ("wifi.slash", "未连接网络", Theme.warning)
+            return ("wifi.slash", L10n.networkOffline, Theme.warning)
         case .unknown:
-            return ("wifi", "检测网络状态", Theme.labelTertiary)
+            return ("wifi", L10n.networkChecking, Theme.labelTertiary)
         }
     }
 
@@ -220,12 +220,12 @@ struct PopoverView: View {
     private var sudoNoticeSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(sleepController.errorMessage ?? "尚未配置免密权限")
+                Text(sleepController.errorMessage ?? L10n.sudoMissingTitle)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(Theme.labelPrimary)
 
                 if sleepController.needsSudoSetup {
-                    Text("在终端运行一次脚本即可免密切换")
+                    Text(L10n.sudoNoticeSubtitle)
                         .font(.system(size: 11, weight: .regular))
                         .foregroundStyle(Theme.labelSecondary)
                 }
@@ -249,7 +249,7 @@ struct PopoverView: View {
                         .frame(width: 13, height: 13)
                         .accessibilityHidden(true)
 
-                        Text(uiState.copiedCommand ? "已复制命令" : "复制配置命令")
+                        Text(uiState.copiedCommand ? L10n.copiedCommand : L10n.copySetupCommand)
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(Theme.labelPrimary)
                     }
@@ -303,7 +303,7 @@ struct PopoverView: View {
                 sleepController.setLaunchAtLogin(!sleepController.launchAtLogin)
             }) {
                 HStack(spacing: 7) {
-                    Text("开机自启")
+                    Text(L10n.launchAtLogin)
                         .font(.system(size: 12, weight: .regular))
                         .foregroundStyle(Theme.labelSecondary)
 
@@ -313,13 +313,13 @@ struct PopoverView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("开机自启")
-            .accessibilityValue(sleepController.launchAtLogin ? "已开启" : "已关闭")
+            .accessibilityLabel(L10n.launchAtLogin)
+            .accessibilityValue(sleepController.launchAtLogin ? L10n.accessibilityEnabled : L10n.accessibilityDisabled)
 
             Spacer()
 
             Button(action: onQuit) {
-                Text("退出")
+                Text(L10n.quit)
                     .font(.system(size: 12, weight: .regular))
                     .foregroundStyle(uiState.quitHovered ? Theme.labelPrimary : Theme.labelSecondary)
                     .padding(.horizontal, 8)

@@ -84,9 +84,9 @@ final class SleepController: ObservableObject {
                     let combined = (result.stderr + "\n" + result.stdout).lowercased()
                     if combined.contains("password") || combined.contains("terminal") || combined.contains("not allowed") {
                         self.needsSudoSetup = true
-                        self.errorMessage = "尚未配置免密权限"
+                        self.errorMessage = L10n.sudoMissingTitle
                     } else {
-                        self.errorMessage = "切换失败，请重试"
+                        self.errorMessage = L10n.sudoToggleFailed
                     }
                 }
             }

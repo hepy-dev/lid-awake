@@ -22,6 +22,7 @@ swiftc \
   -framework Network \
   -framework IOKit \
   -framework ServiceManagement \
+  "$ROOT_DIR/Sources/L10n.swift" \
   "$ROOT_DIR/Sources/Theme.swift" \
   "$ROOT_DIR/Sources/SystemMonitor.swift" \
   "$ROOT_DIR/Sources/SleepController.swift" \
