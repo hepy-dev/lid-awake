@@ -88,6 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func showPopover() {
         guard let button = statusItem.button else { return }
         sleepController.refreshStatus()
+        sleepController.refreshLaunchAtLogin()
         systemMonitor.refreshBattery()
 
         if !popover.isShown {
@@ -104,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func popoverDidClose(_ notification: Notification) {
         removeDismissMonitors()
+        sleepController.clearTransientErrors()
         popoverUIState.reset()
     }
 

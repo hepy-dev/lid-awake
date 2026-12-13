@@ -33,6 +33,8 @@ enum L10n {
 
     static var sudoMissingTitle: String { t("尚未配置免密权限", "Passwordless sudo not set") }
     static var sudoToggleFailed: String { t("切换失败，请重试", "Toggle failed, please retry") }
+    static var toggleTimedOut: String { t("切换超时，请重试", "Toggle timed out. Try again.") }
+    static var sleepReadFailed: String { t("读取休眠状态失败，仍可手动切换", "Could not read sleep status. You can still switch manually.") }
     static var sudoNoticeSubtitle: String {
         t("在终端运行一次脚本即可免密切换", "Run the setup script once in Terminal")
     }
@@ -40,6 +42,10 @@ enum L10n {
     static var copySetupCommand: String { t("复制配置命令", "Copy Setup Command") }
 
     static var launchAtLogin: String { t("开机自启", "Launch at Login") }
+    static var loginApproval: String { t("请在系统设置的“登录项”中允许自启", "Allow LidAwake in System Settings → Login Items.") }
+    static var loginEnableFailed: String { t("未能开启开机自启", "Could not enable launch at login.") }
+    static var loginDisableFailed: String { t("未能关闭开机自启，请检查登录项", "Could not disable launch at login. Check Login Items.") }
+    static var loginCleanupFailed: String { t("未能移除备用自启项，请检查登录项", "Could not remove the fallback login item. Check Login Items.") }
     static var accessibilityEnabled: String { t("已开启", "Enabled") }
     static var accessibilityDisabled: String { t("已关闭", "Disabled") }
     static var quit: String { t("退出", "Quit") }

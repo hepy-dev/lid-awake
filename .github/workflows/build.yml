@@ -15,7 +15,13 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate shell scripts
-        run: bash -n scripts/*.sh
+        run: |
+          for f in scripts/*.sh; do
+            bash -n "$f"
+          done
+
+      - name: Test sleep and login controls
+        run: ./scripts/test.sh
 
       - name: Build LidAwake.app
         run: ./scripts/build.sh --no-install

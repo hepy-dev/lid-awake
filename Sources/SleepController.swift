@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 import ServiceManagement
 
 @MainActor
@@ -7,8 +8,15 @@ final class SleepController: ObservableObject {
     @Published private(set) var sleepDisabled: Bool = false
     @Published private(set) var isToggling: Bool = false
     @Published private(set) var needsSudoSetup: Bool = false
-    @Published private(set) var errorMessage: String?
-    @Published var launchAtLogin: Bool = false
+    @Published private(set) var launchAtLogin = false
+    @Published private var readFailed = false
+    @Published private var toggleError: String?
+    @Published private var loginError: String?
+
+    var errorMessage: String? {
+        let messages = [toggleError, loginError, readFailed ? L10n.sleepReadFailed : nil].compactMap { $0 }
+        return messages.isEmpty ? nil : messages.joined(separator: "\n")
+    }
 
     var onStateChange: ((Bool) -> Void)?
 
@@ -23,9 +31,19 @@ final class SleepController: ObservableObject {
 
     private var pollTimer: Timer?
     private var wakeObserver: NSObjectProtocol?
+    private var generation = 0
+    private var refreshInFlight = false
+    private let run: @MainActor (String, [String]) async -> ProcessResult
+    private let login: LoginItems
 
-    init() {
-        launchAtLogin = Self.readLaunchAtLoginState()
+    init(login: LoginItems, run: @escaping @MainActor (String, [String]) async -> ProcessResult) {
+        self.login = login
+        self.run = run
+        refreshLaunchAtLogin()
+    }
+
+    convenience init() {
+        self.init(login: .system) { await Self.runProcess($0, $1) }
         refreshStatus()
         startPolling()
         observeSystemWake()
@@ -39,91 +57,143 @@ final class SleepController: ObservableObject {
     }
 
     func refreshStatus() {
-        Task.detached(priority: .utility) {
-            let result = Self.runProcess(executable: "/usr/bin/pmset", arguments: ["-g"])
-            guard result.exitCode == 0 else { return }
-            guard let parsed = Self.parseSleepDisabled(from: result.stdout) else { return }
-
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                let changed = self.sleepDisabled != parsed
-                self.sleepDisabled = parsed
-                if changed {
-                    self.onStateChange?(parsed)
-                }
+        guard !refreshInFlight, !isToggling else { return }
+        refreshInFlight = true
+        generation += 1
+        let request = generation
+        Task {
+            let result = await run("/usr/bin/pmset", ["-g"])
+            refreshInFlight = false
+            guard request == generation else {
+                // A toggle invalidated this read. Catch up if its own refresh was coalesced.
+                refreshStatus()
+                return
             }
+            readFailed = result.exitCode != 0
+            // An unconfigured Mac may omit SleepDisabled entirely.
+            guard !readFailed, let parsed = Self.parseSleepDisabled(from: result.stdout) else { return }
+            updateSleepState(parsed)
         }
+    }
+
+    private func updateSleepState(_ value: Bool) {
+        guard sleepDisabled != value else { return }
+        sleepDisabled = value
+        onStateChange?(value)
+    }
+
+    func clearTransientErrors() {
+        loginError = nil
+        if !needsSudoSetup { toggleError = nil }
     }
 
     func setSleepDisabled(_ target: Bool) {
         guard !isToggling else { return }
-        if target == sleepDisabled && !needsSudoSetup && errorMessage == nil {
+        if target == sleepDisabled && !needsSudoSetup && toggleError == nil && !readFailed {
             return
         }
 
+        generation += 1
         isToggling = true
         let flag = target ? "1" : "0"
-
-        Task.detached(priority: .userInitiated) {
-            let result = Self.runProcess(
-                executable: "/usr/bin/sudo",
-                arguments: ["-n", "/usr/bin/pmset", "-a", "disablesleep", flag]
-            )
-
-            await MainActor.run { [weak self] in
-                guard let self else { return }
-                self.isToggling = false
-
-                if result.exitCode == 0 {
-                    self.needsSudoSetup = false
-                    self.errorMessage = nil
-                    self.sleepDisabled = target
-                    self.onStateChange?(target)
-                    self.refreshStatus()
-                } else {
-                    let combined = (result.stderr + "\n" + result.stdout).lowercased()
-                    if combined.contains("password") || combined.contains("terminal") || combined.contains("not allowed") {
-                        self.needsSudoSetup = true
-                        self.errorMessage = L10n.sudoMissingTitle
-                    } else {
-                        self.errorMessage = L10n.sudoToggleFailed
-                    }
-                }
+        Task {
+            defer {
+                isToggling = false
+                refreshStatus()
+            }
+            let result = await run("/usr/bin/sudo", ["-n", "/usr/bin/pmset", "-a", "disablesleep", flag])
+            needsSudoSetup = false
+            if result.timedOut {
+                toggleError = L10n.toggleTimedOut
+            } else if result.exitCode == 0 {
+                toggleError = nil
+                updateSleepState(target)
+            } else {
+                let message = (result.stderr + "\n" + result.stdout).lowercased()
+                needsSudoSetup = ["password", "terminal is required", "not allowed", "not in the sudoers"]
+                    .contains { message.contains($0) }
+                toggleError = needsSudoSetup ? L10n.sudoMissingTitle : L10n.sudoToggleFailed
             }
         }
     }
 
+    // MARK: - Login Items
+
+    struct LoginState {
+        var main: SMAppService.Status
+        var fallback: SMAppService.Status?
+        var enabled: Bool {
+            // A newly written plist can report .notFound until the next login.
+            main == .enabled || (fallback != nil && fallback != .requiresApproval)
+        }
+        var requiresApproval: Bool { main == .requiresApproval || fallback == .requiresApproval }
+    }
+
+    struct LoginItems {
+        let read: () -> LoginState
+        let register: () throws -> Void
+        let unregister: () throws -> Void
+        let installFallback: () throws -> Void
+        let removeFallback: () throws -> Void
+
+        @MainActor static var system: Self {
+            Self(read: SleepController.readLaunchAtLoginState,
+                 register: { try SMAppService.mainApp.register() },
+                 unregister: { try SMAppService.mainApp.unregister() },
+                 installFallback: SleepController.installFallbackLaunchAgent,
+                 removeFallback: { try FileManager.default.removeItem(at: SleepController.launchAgentURL) })
+        }
+    }
+
+    func refreshLaunchAtLogin() {
+        let state = login.read()
+        if launchAtLogin != state.enabled { loginError = nil }
+        launchAtLogin = state.enabled
+    }
+
     func setLaunchAtLogin(_ enabled: Bool) {
-        do {
-            if enabled {
-                try SMAppService.mainApp.register()
-                Self.removeFallbackLaunchAgent()
-            } else {
-                try SMAppService.mainApp.unregister()
-                Self.removeFallbackLaunchAgent()
+        let before = login.read()
+        loginError = nil
+        defer {
+            let after = login.read()
+            launchAtLogin = after.enabled
+            if enabled && !after.enabled && after.requiresApproval {
+                loginError = L10n.loginApproval
+            } else if after.enabled != enabled && loginError == nil {
+                loginError = enabled ? L10n.loginEnableFailed : L10n.loginDisableFailed
             }
-            launchAtLogin = enabled
-        } catch {
-            // Fallback to LaunchAgent plist if SMAppService declines ad-hoc signed bundle
-            if enabled {
-                let ok = Self.installFallbackLaunchAgent()
-                launchAtLogin = ok
-            } else {
-                Self.removeFallbackLaunchAgent()
-                launchAtLogin = false
+        }
+
+        if enabled {
+            // Never bypass a user's Login Items decision by installing a second entry.
+            guard !before.requiresApproval else { return }
+            do {
+                try login.register()
+            } catch {
+                let current = login.read()
+                guard !current.enabled, !current.requiresApproval else { return }
+                do { try login.installFallback() } catch { loginError = L10n.loginEnableFailed }
+                return
             }
+            guard login.read().main == .enabled else { return }
+        } else if before.main == .enabled || before.main == .requiresApproval {
+            do { try login.unregister() } catch { loginError = L10n.loginDisableFailed }
+        }
+
+        if before.fallback != nil {
+            do { try login.removeFallback() } catch { loginError = L10n.loginCleanupFailed }
         }
     }
 
     // MARK: - Polling & Wake Sync
 
     private func startPolling() {
-        let timer = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
+        let timer = Timer.scheduledTimer(withTimeInterval: 30.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
                 self?.refreshStatus()
             }
         }
-        timer.tolerance = 1.5
+        timer.tolerance = 5.0
         pollTimer = timer
     }
 
@@ -141,48 +211,89 @@ final class SleepController: ObservableObject {
 
     // MARK: - Helpers
 
-    private nonisolated static func parseSleepDisabled(from output: String) -> Bool? {
+    nonisolated static func parseSleepDisabled(from output: String) -> Bool? {
+        var value: Bool?
         for rawLine in output.split(whereSeparator: \.isNewline) {
-            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
-            guard trimmed.hasPrefix("SleepDisabled") else { continue }
-            let tokens = trimmed.split(whereSeparator: \.isWhitespace)
-            if let last = tokens.last {
-                return last == "1"
+            let tokens = rawLine.split(whereSeparator: \.isWhitespace)
+            guard tokens.first == "SleepDisabled" else { continue }
+            guard value == nil, tokens.count >= 2, tokens[1] == "0" || tokens[1] == "1" else { return nil }
+            if tokens.count > 2 {
+                let suffix = tokens[2]
+                guard suffix.hasPrefix("(") || suffix.hasPrefix("#") || suffix.hasPrefix("//") else { return nil }
+            }
+            value = tokens[1] == "1"
+        }
+        return value
+    }
+
+    struct ProcessResult {
+        var exitCode: Int32
+        var stdout = ""
+        var stderr = ""
+        var timedOut = false
+    }
+
+    nonisolated static func runProcess(_ executable: String, _ arguments: [String],
+                                       timeout: TimeInterval = 6) async -> ProcessResult {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(returning: execute(executable, arguments, timeout: timeout))
             }
         }
-        return nil
     }
 
-    private struct ProcessResult {
-        let exitCode: Int32
-        let stdout: String
-        let stderr: String
-    }
-
-    private nonisolated static func runProcess(executable: String, arguments: [String]) -> ProcessResult {
+    private nonisolated static func execute(_ executable: String, _ arguments: [String],
+                                            timeout: TimeInterval) -> ProcessResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        process.standardInput = FileHandle.nullDevice
 
         let outPipe = Pipe()
         let errPipe = Pipe()
         process.standardOutput = outPipe
         process.standardError = errPipe
 
+        let finished = DispatchGroup()
+        finished.enter()
+        process.terminationHandler = { _ in finished.leave() }
         do {
             try process.run()
-            process.waitUntilExit()
         } catch {
-            return ProcessResult(exitCode: -1, stdout: "", stderr: error.localizedDescription)
+            finished.leave()
+            return ProcessResult(exitCode: -1, stderr: error.localizedDescription)
         }
 
-        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
-        return ProcessResult(
-            exitCode: process.terminationStatus,
-            stdout: String(data: outData, encoding: .utf8) ?? "",
-            stderr: String(data: errData, encoding: .utf8) ?? ""
-        )
+        // Drain both streams while the process runs. The deadline also covers inherited pipe writers.
+        let queue = DispatchQueue(label: "com.lidawake.pipe-read", qos: .utility)
+        func drain(_ handle: FileHandle, into buffer: OSAllocatedUnfairLock<Data>) -> DispatchIO {
+            finished.enter()
+            let channel = DispatchIO(type: .stream, fileDescriptor: handle.fileDescriptor, queue: queue) { _ in
+                try? handle.close()
+            }
+            channel.read(offset: 0, length: .max, queue: queue) { done, data, _ in
+                if let data { buffer.withLock { $0.append(contentsOf: data) } }
+                if done { finished.leave() }
+            }
+            return channel
+        }
+        let stdout = OSAllocatedUnfairLock(initialState: Data())
+        let stderr = OSAllocatedUnfairLock(initialState: Data())
+        let channels = [drain(outPipe.fileHandleForReading, into: stdout),
+                        drain(errPipe.fileHandleForReading, into: stderr)]
+        defer { channels.forEach { $0.close(flags: .stop) } }
+        if finished.wait(timeout: .now() + timeout) == .timedOut {
+            if process.isRunning {
+                process.terminate()
+                if finished.wait(timeout: .now() + 0.25) == .timedOut, process.isRunning {
+                    kill(process.processIdentifier, SIGKILL)
+                }
+            }
+            return ProcessResult(exitCode: -1, timedOut: true)
+        }
+        return ProcessResult(exitCode: process.terminationStatus,
+                             stdout: stdout.withLock { String(decoding: $0, as: UTF8.self) },
+                             stderr: stderr.withLock { String(decoding: $0, as: UTF8.self) })
     }
 
     private static var launchAgentURL: URL {
@@ -190,14 +301,13 @@ final class SleepController: ObservableObject {
             .appendingPathComponent("Library/LaunchAgents/\(launchAgentLabel).plist")
     }
 
-    private static func readLaunchAtLoginState() -> Bool {
-        if SMAppService.mainApp.status == .enabled {
-            return true
-        }
-        return FileManager.default.fileExists(atPath: launchAgentURL.path)
+    private static func readLaunchAtLoginState() -> LoginState {
+        let exists = FileManager.default.fileExists(atPath: launchAgentURL.path)
+        return LoginState(main: SMAppService.mainApp.status,
+                          fallback: exists ? SMAppService.statusForLegacyPlist(at: launchAgentURL) : nil)
     }
 
-    private static func installFallbackLaunchAgent() -> Bool {
+    private static func installFallbackLaunchAgent() throws {
         let appPath = Bundle.main.bundlePath
         let plist: [String: Any] = [
             "Label": launchAgentLabel,
@@ -206,18 +316,9 @@ final class SleepController: ObservableObject {
             "KeepAlive": false
         ]
 
-        do {
-            let dir = launchAgentURL.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-            try data.write(to: launchAgentURL, options: .atomic)
-            return true
-        } catch {
-            return false
-        }
-    }
-
-    private static func removeFallbackLaunchAgent() {
-        try? FileManager.default.removeItem(at: launchAgentURL)
+        let dir = launchAgentURL.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+        try data.write(to: launchAgentURL, options: .atomic)
     }
 }
